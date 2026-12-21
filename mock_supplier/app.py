@@ -1,0 +1,332 @@
+"""Mock supplier API used by the QA integration case studies.
+
+The service answers the same questions a travel supplier API answers during a
+booking: search, fare rules, baggage, hold, book, ticket issuance and booking
+status. Several defects are deliberately seeded in it, each one described in
+mock_supplier/defects.py and caught by a test marked as an expected failure.
+
+Run it with:  flask --app mock_supplier.app run
+"""
+
+from __future__ import annotations
+
+import itertools
+
+from flask import Flask, Response, jsonify, request
+
+from . import defects
+from .data import AGENCIES, AIRPORTS, CARRIERS, CURRENCY, OFFERS
+
+
+def _new_state():
+    return {
+        "wallet": {},
+        "bookings": {},
+        "idempotency": {},
+        "ticket_attempts": {},
+        "booking_seq": itertools.count(1001),
+        "ticket_seq": itertools.count(5001),
+    }
+
+
+def create_app():
+    app = Flask(__name__)
+    app.json.sort_keys = False
+    app.extensions["supplier"] = _new_state()
+    state = app.extensions["supplier"]
+
+    def debit(agency_id, booking_reference, amount, kind):
+        entry = {
+            "bookingReference": booking_reference,
+            "amount": amount,
+            "currency": CURRENCY,
+            "kind": kind,
+        }
+        state["wallet"].setdefault(agency_id, []).append(entry)
+        return entry
+
+    def search_baggage(offer):
+        allowance = offer["baggage"]
+        if allowance["basis"] == "Piece":
+            return {"pieces": allowance["value"], "weightKg": None}
+        if defects.enabled("DEF-003"):
+            return {"pieces": 2, "weightKg": 23}
+        return {"pieces": 1, "weightKg": allowance["value"]}
+
+    def offer_summary(offer):
+        return {
+            "offerId": offer["offerId"],
+            "carrier": offer["carrier"],
+            "carrierName": CARRIERS[offer["carrier"]]["name"],
+            "origin": offer["origin"],
+            "destination": offer["destination"],
+            "departureDate": offer["departureDate"],
+            "cabin": offer["cabin"],
+            "bookingClass": offer["bookingClass"],
+            "currency": offer["fare"]["currency"],
+            "total": offer["fare"]["total"],
+            "segmentCount": len(offer["segments"]),
+            "baggageSummary": search_baggage(offer),
+        }
+
+    @app.get("/")
+    def index():
+        return jsonify({
+            "service": "mock-supplier",
+            "notice": "Synthetic service for a QA portfolio. Every carrier, airport, price and reference is invented.",
+            "endpoints": [
+                "GET /health",
+                "GET /search?origin=AAA&destination=BBB&date=2026-03-14",
+                "GET /offers/<offer_id>/fare-rules",
+                "GET /offers/<offer_id>/pricing.xml",
+                "GET /offers/<offer_id>/baggage",
+                "POST /hold",
+                "POST /book",
+                "POST /ticket",
+                "GET /bookings/<booking_reference>",
+                "GET /wallet/<agency_id>",
+            ],
+            "seededDefects": sorted(defects.SEEDED_DEFECTS),
+        })
+
+    @app.get("/health")
+    def health():
+        return jsonify({"status": "ok", "service": "mock-supplier", "synthetic": True})
+
+    @app.get("/search")
+    def search():
+        origin = (request.args.get("origin") or "").upper()
+        destination = (request.args.get("destination") or "").upper()
+        date = request.args.get("date")
+
+        if origin not in AIRPORTS or destination not in AIRPORTS:
+            return jsonify({
+                "error": "invalid_route",
+                "message": "origin and destination must be known airport codes",
+                "knownAirports": sorted(AIRPORTS),
+            }), 400
+
+        matches = [
+            offer for offer in OFFERS.values()
+            if offer["origin"] == origin
+            and offer["destination"] == destination
+            and (date is None or offer["departureDate"] == date)
+        ]
+
+        carriers = {offer["carrier"] for offer in matches}
+        if defects.enabled("DEF-001") and len(carriers) > 1:
+            keep = sorted(carriers)[0]
+            matches = [offer for offer in matches if offer["carrier"] == keep]
+
+        return jsonify({
+            "origin": origin,
+            "destination": destination,
+            "date": date,
+            "currency": CURRENCY,
+            "offers": [offer_summary(offer) for offer in matches],
+        })
+
+    @app.get("/offers/<offer_id>/fare-rules")
+    def fare_rules(offer_id):
+        offer = OFFERS.get(offer_id)
+        if offer is None:
+            return jsonify({"error": "unknown_offer", "offerId": offer_id}), 404
+
+        fare = offer["fare"]
+        reported_discount = 0.00 if defects.enabled("DEF-002") else fare["discount"]
+        components = {
+            "baseFare": fare["baseFare"],
+            "taxes": fare["taxes"],
+            "markup": fare["markup"],
+            "discount": reported_discount,
+        }
+        components_total = round(sum(components.values()), 2)
+
+        return jsonify({
+            "offerId": offer_id,
+            "currency": fare["currency"],
+            "components": components,
+            "componentsTotal": components_total,
+            "total": fare["total"],
+            "reconciles": components_total == fare["total"],
+            "fareBasis": offer["fareBasis"],
+            "privateFare": offer["privateFare"],
+            "conditions": {
+                "carrier": offer["carrier"],
+                "market": f"{offer['origin']}-{offer['destination']}",
+                "cabin": offer["cabin"],
+                "bookingClass": offer["bookingClass"],
+                "ruleStatus": "Active",
+            },
+        })
+
+    @app.get("/offers/<offer_id>/pricing.xml")
+    def pricing_xml(offer_id):
+        offer = OFFERS.get(offer_id)
+        if offer is None:
+            return jsonify({"error": "unknown_offer", "offerId": offer_id}), 404
+
+        fare = offer["fare"]
+        segments = "\n".join(
+            '    <Segment key="{key}" marketingCarrier="{mc}" operatingCarrier="{oc}" '
+            'origin="{o}" destination="{d}" fareInfoRef="{f}" />'.format(
+                key=segment["segmentKey"],
+                mc=segment["marketingCarrier"],
+                oc=segment["operatingCarrier"],
+                o=segment["origin"],
+                d=segment["destination"],
+                f=segment["fareInfoRef"],
+            )
+            for segment in offer["segments"]
+        )
+        body = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            "<!-- Synthetic, reduced example. It is not a production supplier payload. -->\n"
+            "<AirPriceResult>\n"
+            "  <Itinerary>\n"
+            f"{segments}\n"
+            "  </Itinerary>\n"
+            "  <AirPricingInfo\n"
+            f'      platingCarrier="{offer["carrier"]}"\n'
+            f'      pricingMethod="{"GuaranteedUsingAirlinePrivateFare" if offer["privateFare"] else "Guaranteed"}"\n'
+            f'      totalPrice="{fare["currency"]} {fare["total"]:.2f}">\n'
+            f'    <FareInfo key="{offer["fareBasis"]}" privateFare="{"AirlinePrivateFare" if offer["privateFare"] else "PublicFare"}" '
+            f'negotiatedFare="{"true" if offer["privateFare"] else "false"}" accountCode="SYNTHETIC" />\n'
+            f'    <Brand carrier="{offer["carrier"]}" name="SYNTHETIC {offer["cabin"].upper()}" />\n'
+            "  </AirPricingInfo>\n"
+            "</AirPriceResult>\n"
+        )
+        return Response(body, mimetype="application/xml")
+
+    @app.get("/offers/<offer_id>/baggage")
+    def baggage(offer_id):
+        offer = OFFERS.get(offer_id)
+        if offer is None:
+            return jsonify({"error": "unknown_offer", "offerId": offer_id}), 404
+
+        allowance = offer["baggage"]
+
+        return jsonify({
+            "notice": "Synthetic reduced example; not a production supplier payload",
+            "offerId": offer_id,
+            "baggageAllowances": [
+                {
+                    "type": "CheckedBag",
+                    "passengerType": allowance["passengerType"],
+                    "segmentReferences": [segment["segmentKey"] for segment in offer["segments"]],
+                    "measurement": {
+                        "value": allowance["value"],
+                        "unit": allowance["unit"],
+                        "basis": allowance["basis"],
+                    },
+                }
+            ],
+        })
+
+    @app.post("/hold")
+    def hold():
+        body = request.get_json(silent=True) or {}
+        offer = OFFERS.get(body.get("offerId"))
+        if offer is None:
+            return jsonify({"error": "invalid_offer", "message": "offerId is required and must exist"}), 400
+
+        reference = f"HLD-{next(state['booking_seq'])}"
+        status = "Hold Offline" if defects.enabled("DEF-005") else "Held"
+        booking = {
+            "bookingReference": reference,
+            "offerId": offer["offerId"],
+            "carrier": offer["carrier"],
+            "status": status,
+        }
+        state["bookings"][reference] = booking
+        return jsonify(booking), 201
+
+    @app.post("/book")
+    def book():
+        body = request.get_json(silent=True) or {}
+        offer = OFFERS.get(body.get("offerId"))
+        agency_id = body.get("agencyId")
+        idempotency_key = body.get("idempotencyKey")
+
+        if offer is None:
+            return jsonify({"error": "invalid_offer", "message": "offerId is required and must exist"}), 400
+        if agency_id not in AGENCIES:
+            return jsonify({
+                "error": "invalid_agency",
+                "message": "agencyId is required and must exist",
+                "knownAgencies": sorted(AGENCIES),
+            }), 400
+
+        if idempotency_key:
+            existing = state["idempotency"].get((agency_id, idempotency_key))
+            if existing and not defects.enabled("DEF-006"):
+                return jsonify(state["bookings"][existing]), 200
+
+        reference = f"BKG-{next(state['booking_seq'])}"
+        status = "Booked (Confirmed) Offline" if defects.enabled("DEF-005") else "Confirmed"
+        amount = offer["fare"]["total"]
+
+        debit(agency_id, reference, amount, "booking")
+
+        booking = {
+            "bookingReference": reference,
+            "offerId": offer["offerId"],
+            "agencyId": agency_id,
+            "carrier": offer["carrier"],
+            "status": status,
+            "amount": amount,
+            "currency": CURRENCY,
+            "ticketNumber": None,
+        }
+        state["bookings"][reference] = booking
+        if idempotency_key:
+            state["idempotency"][(agency_id, idempotency_key)] = reference
+        return jsonify(booking), 201
+
+    @app.post("/ticket")
+    def ticket():
+        body = request.get_json(silent=True) or {}
+        reference = body.get("bookingReference")
+        booking = state["bookings"].get(reference)
+        if booking is None:
+            return jsonify({"error": "unknown_booking", "bookingReference": reference}), 404
+
+        attempts = state["ticket_attempts"].get(reference, 0) + 1
+        state["ticket_attempts"][reference] = attempts
+
+        if defects.enabled("DEF-004") and attempts <= 2:
+            return jsonify({"error": "Bad Gateway", "message": "Upstream host unavailable"}), 502
+
+        number = f"TKT-{next(state['ticket_seq'])}"
+        booking["ticketNumber"] = number
+        return jsonify({"bookingReference": reference, "ticketNumber": number, "status": "Issued"}), 201
+
+    @app.get("/bookings/<reference>")
+    def booking_status(reference):
+        booking = state["bookings"].get(reference)
+        if booking is None:
+            return jsonify({"error": "unknown_booking", "bookingReference": reference}), 404
+
+        agency_id = booking.get("agencyId")
+        debits = [
+            entry for entry in state["wallet"].get(agency_id, [])
+            if entry["bookingReference"] == reference
+        ]
+        return jsonify({**booking, "debits": debits, "debitCount": len(debits)})
+
+    @app.get("/wallet/<agency_id>")
+    def wallet(agency_id):
+        if agency_id not in AGENCIES:
+            return jsonify({"error": "unknown_agency", "agencyId": agency_id}), 404
+
+        debits = state["wallet"].get(agency_id, [])
+        balance = round(sum(entry["amount"] for entry in debits), 2)
+        return jsonify({
+            "agencyId": agency_id,
+            "currency": CURRENCY,
+            "balance": balance,
+            "debitCount": len(debits),
+            "debits": debits,
+        })
+
+    return app

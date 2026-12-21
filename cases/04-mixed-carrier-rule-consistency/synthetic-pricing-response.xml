@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Synthetic, reduced example. It is not a production supplier payload. -->
+<AirPriceResult>
+  <Itinerary>
+    <Segment key="SEG-A" marketingCarrier="CA" operatingCarrier="CA"
+             origin="AAA" destination="BBB" fareInfoRef="FARE-ONE" />
+    <Segment key="SEG-B" marketingCarrier="CB" operatingCarrier="CB"
+             origin="BBB" destination="CCC" fareInfoRef="FARE-ONE" />
+  </Itinerary>
+  <AirPricingInfo
+      platingCarrier="CB"
+      pricingMethod="GuaranteedUsingAirlinePrivateFare"
+      cat35Indicator="true"
+      totalPrice="CUR 1000.00">
+    <FareInfo
+        key="FARE-ONE"
+        privateFare="AirlinePrivateFare"
+        negotiatedFare="true"
+        accountCode="SYNTHETIC" />
+    <Brand carrier="CB" name="SYNTHETIC BASIC" />
+  </AirPricingInfo>
+</AirPriceResult>

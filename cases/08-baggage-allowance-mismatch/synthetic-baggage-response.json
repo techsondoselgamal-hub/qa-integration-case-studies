@@ -1,0 +1,17 @@
+{
+  "notice": "Synthetic reduced example; not a production supplier payload",
+  "offerId": "SYNTHETIC-OFFER",
+  "baggageAllowances": [
+    {
+      "type": "CheckedBag",
+      "passengerType": "ADT",
+      "segmentReferences": ["SEG-ONE"],
+      "measurement": {
+        "value": 20,
+        "unit": "Kilograms",
+        "basis": "Weight"
+      }
+    }
+  ]
+}
+
