@@ -6,7 +6,7 @@
 
 | Area | Detail |
 |---|---|
-| Status | In Progress |
+| Status | Closed |
 | Product area | Booking payment and agency wallet |
 | Business risk | Direct financial loss, reconciliation effort, and unsafe retries |
 | Evidence used | Agency statement report, booking data, wallet debits, and operational correction record |
@@ -15,23 +15,24 @@
 
 The agency statement showed that one booking amount had been deducted more than once. The duplicated balance impact was confirmed and the affected amount was returned operationally.
 
-The financial correction resolved the immediate balance issue, but the technical investigation remains active because a wallet return alone does not prove that the duplicate path has been prevented.
+The refund corrected the balance but it did not explain the second debit, so the investigation continued until the cause was found: the booking confirmation was read twice on the database side, and one booking produced two deductions from the agency wallet. Engineering corrected the duplicate read. The statement has shown a single deduction per booking since, and the case was closed after that scenario was retested.
 
 ## My QA Contribution
 
 - Used the statement report to verify that the financial impact was duplicated
 - Supported the operational correction with evidence linking the duplicated deduction to the booking
-- Separated immediate customer recovery from technical root-cause investigation
-- Identified the records required to trace booking, wallet, fulfillment, retry, and offline-processing states
-- Defined duplicate-prevention and reconciliation coverage for the active investigation
+- Treated the refund as recovery, not as the fix, and kept the investigation on the second debit
+- Traced the booking reference across the booking record, both wallet debits and the supplier confirmation
+- Located the step where the confirmation was consumed twice, which identified the duplicate read as the cause
+- Retested the same scenario after the correction and confirmed a single deduction
 
 ## Expected and Actual Behavior
 
 | Expected | Actual |
 |---|---|
 | One successful booking creates one authorized wallet deduction. | The booking amount was deducted more than once. |
-| Retrying an uncertain transaction does not create another debit. | The financial record alone could not confirm the duplicate-prevention path. |
-| Booking, ticket, and wallet records reconcile through traceable references. | Additional technical investigation was required to identify the duplicate source. |
+| Reading a booking confirmation twice does not create a second debit. | The confirmation was read twice on the database side, so one booking produced two deductions. |
+| Booking, ticket, and wallet records reconcile through traceable references. | The booking reference reconciled the statement, both debits and the confirmation, which is how the duplicate read was found. |
 
 ## Selected Test Coverage
 
@@ -46,25 +47,25 @@ The financial correction resolved the immediate balance issue, but the technical
 
 ## Portfolio Reproduction
 
-The duplicate path is reproduced in the mock supplier with an idempotency key, which is the control a booking-to-wallet handoff needs and the one this case is about.
+The mock supplier reproduces the effect the incident showed, at `POST /book`: one booking handled twice leaves two wallet debits behind. It is a stand-in for the duplicate read rather than a copy of the production path, and the control it exercises is the one the incident needed, one debit per booking reference.
 
 | Item | Detail |
 |---|---|
 | Endpoint | `POST /book` |
 | Seeded defect | `DEF-006` |
 | Test | `tests/test_wallet_idempotency.py::test_repeated_booking_request_debits_the_wallet_once` |
-| What the mock does | The same request sent twice with the same idempotency key creates two bookings and two wallet debits. |
+| What the mock does | A second identical request creates a second booking and a second wallet debit. |
 | What a correct service does | Returns the first booking and creates no second debit. |
 
 The wallet ledger is exposed at `GET /wallet/<agency_id>` and the debits attached to a booking at `GET /bookings/<booking_reference>`, which is the same reconciliation view the incident needed.
 
-### What would close this case
+### What closed this case
 
-A confirmed duplicate path, a preventive change on the booking-to-wallet handoff, and a reconciliation check showing one debit per booking reference across retries and process restarts.
+A confirmed cause, a preventive change to the duplicate confirmation read, and a reconciliation check showing one debit per booking reference across retries and process restarts. The statement showed a single deduction after the correction.
 
 ## Current Outcome
 
-The duplicated balance impact was confirmed and corrected. The technical investigation, preventive fix, and final recurrence validation remain in progress.
+The duplicated balance impact was confirmed and corrected. Engineering fixed the duplicate confirmation read, the statement has shown a single deduction since, and the case was closed after the scenario was retested.
 
 ## Skills Demonstrated
 
