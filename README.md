@@ -139,7 +139,7 @@ To watch it happen, set `"enabled": False` for `DEF-006` in `mock_supplier/defec
 | 02 Missing supplier results | Closed | `DEF-001`, `GET /search`, `tests/test_search.py` |
 | 03 Fare discount mismatch | Closed | `DEF-002`, `GET /offers/<id>/fare-rules`, `tests/test_fare_rules.py` |
 | 04 Mixed-carrier rule consistency | Closed | The synthetic pricing payload is served by `GET /offers/<id>/pricing.xml` |
-| 05 Duplicate wallet deduction | In Progress | `DEF-006`, `POST /book`, `tests/test_wallet_idempotency.py`, plus `tests/test_regression.py` for the debit arithmetic and the replay contract |
+| 05 Duplicate wallet deduction | Closed | `DEF-006`, `POST /book`, `tests/test_wallet_idempotency.py`, plus `tests/test_regression.py` for the debit arithmetic and the replay contract |
 | 06 Manual reservation import | Closed | Not reproduced in the mock |
 | 07 Booking status mismatch | In Progress | `DEF-005`, `POST /hold` and `POST /book`, `tests/test_booking_status.py`, plus `tests/test_regression.py` for reference and state separation |
 | 08 Baggage allowance mismatch | Closed | `DEF-003`, `GET /offers/<id>/baggage`, `tests/test_baggage.py` |
