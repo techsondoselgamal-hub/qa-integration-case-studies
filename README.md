@@ -2,6 +2,22 @@
 
 Risk analysis, integration evidence and defect investigation from connected travel booking systems, with a runnable mock supplier and a test suite that reproduces the failures the cases describe.
 
+## The nine cases
+
+Each case is a self-contained study of one integration or transaction failure, written from a real investigation and cleaned of anything confidential. A case README holds the incident, the expected and actual behaviour, the test coverage it called for, and the outcome.
+
+| # | Case | What the case is about |
+|---|---|---|
+| 01 | [Recurring gateway failures](cases/01-recurring-gateway-failures/) | Connection failures recurred for about three days across a large share of partner accounts, during login, search and booking, across different routes and time windows. The investigation separated a recurring service-level pattern from an isolated bad request, and recorded the visible errors without assuming that different messages shared one cause. Still open, with recurrence and impact confirmed but no final cause or fix yet. |
+| 02 | [Missing supplier results](cases/02-missing-supplier-results/) | Search returned offers from two connected providers while the affected provider was missing, even though that provider's own channel showed availability for the same market and date. The internal supplier check returned an error instead of a usable-offer response, which proved the absence was abnormal without locating the fault. After the fix the provider reappeared, the other results were unaffected, and the case closed. |
+| 03 | [Fare discount mismatch](cases/03-fare-discount-mismatch/) | The platform amount differed from a reference distribution-channel amount, and the fare card did not show enough detail to reconcile it even though internal pricing evidence held a discount value. Breaking the total into base fare, taxes, markup, discount, currency and rounding separated a real calculation defect from a correct calculation that was simply not transparent. The pricing issue was resolved and the case closed. |
+| 04 | [Mixed-carrier rule consistency](cases/04-mixed-carrier-rule-consistency/) | One through-fare itinerary with two segments, two carriers and one shared fare reference used Carrier B, the plating carrier, for its discount at hold, then recalculated with Carrier A during execution. The point was not which airline was right, but that the carrier-selection basis changed for the same offer with no documented change to the fare structure or rule. The inconsistency was resolved, retested across the booking stages, and the case closed. |
+| 05 | [Duplicate wallet deduction](cases/05-duplicate-wallet-deduction/) | An agency statement showed one booking amount deducted more than once, and the money was returned operationally. The refund fixed the balance but not the question, so the investigation traced the booking reference across the booking record, both wallet debits and the supplier confirmation until it found the cause: the confirmation was read twice on the database side. Engineering corrected the duplicate read, and the statement has shown a single deduction per booking since. |
+| 06 | [Manual reservation import](cases/06-manual-reservation-import/) | A reservation created under a known distribution-system profile was rejected at the start of manual import even though the matching profile was selected, and the same rejection came through another related import context in the same market. The investigation recorded both profiles, compared the authorised contexts and identified the exact point where the workflow stopped, then raised the requirement question covering the authorisation, mapping, status, pricing and duplicate checks that must pass. The import issue was resolved and the case closed. |
+| 07 | [Booking status mismatch](cases/07-booking-status-mismatch/) | A hold attempt could return `Hold Offline` and an immediate booking could return `Booked (Confirmed) Offline`, two states that mix a final and a non-final indicator. That ambiguity invites a retry of an action that already succeeded at the supplier, or a valid booking treated as unavailable for servicing. The investigation separated the two scenarios, compared the requested action with the supplier outcome and confirmation evidence, and defined the state model for failed, held, confirmed, uncertain and recovered outcomes; the case is still open. |
+| 08 | [Baggage allowance mismatch](cases/08-baggage-allowance-mismatch/) | Search showed `23 kg + 23 kg` while a later booking stage showed `20 kg`, matching the supplier evidence. It was not a formatting variation: two pieces of 23 kg is a piece-based entitlement and 20 kg is a weight-based one, and the two are not equivalent. Checking quantity, weight, unit, passenger, segment, supplier, fare and brand applicability pointed to the earlier display as a mapping or fallback issue needing correction, and the case closed after the journey was retested. |
+| 09 | [OTP delivery interruption](cases/09-otp-delivery-interruption/) | After a previously confirmed successful receipt, one-time passwords stopped arriving through both email and SMS. Testing both channels reduced the chance of blaming one inbox, device or telecom provider and pointed the investigation at the shared generation and dispatch flow, where generation, dispatch, provider acceptance, delivery and validation were separated. Delivery was restored, both channels were retested, and the case closed. |
+
 ## What is in this repository
 
 | Path | What it holds |
@@ -131,18 +147,18 @@ The markers are strict (`xfail(strict=True)`). If someone fixes a seeded defect 
 
 To watch it happen, set `"enabled": False` for `DEF-006` in `mock_supplier/defects.py` and run `pytest -q tests/test_wallet_idempotency.py`. The duplicate-debit test reports `XPASS(strict)` and the run fails.
 
-## Case to test map
+## Where each case is reproduced
 
 | Case | Status | Reproduction in this repository |
 |---|---|---|
-| 01 Recurring gateway failures | In Progress | `DEF-004`, `POST /ticket`, `tests/test_issuance.py`, plus `tests/test_regression.py` for the behaviour around it |
-| 02 Missing supplier results | Closed | `DEF-001`, `GET /search`, `tests/test_search.py` |
-| 03 Fare discount mismatch | Closed | `DEF-002`, `GET /offers/<id>/fare-rules`, `tests/test_fare_rules.py` |
+| 01 Recurring gateway failures | In Progress | `DEF-004`, `POST /ticket`, [tests/test_issuance.py](tests/test_issuance.py), plus [tests/test_regression.py](tests/test_regression.py) for the behaviour around it |
+| 02 Missing supplier results | Closed | `DEF-001`, `GET /search`, [tests/test_search.py](tests/test_search.py) |
+| 03 Fare discount mismatch | Closed | `DEF-002`, `GET /offers/<id>/fare-rules`, [tests/test_fare_rules.py](tests/test_fare_rules.py) |
 | 04 Mixed-carrier rule consistency | Closed | The synthetic pricing payload is served by `GET /offers/<id>/pricing.xml` |
-| 05 Duplicate wallet deduction | Closed | `DEF-006`, `POST /book`, `tests/test_wallet_idempotency.py`, plus `tests/test_regression.py` for the debit arithmetic and the replay contract |
+| 05 Duplicate wallet deduction | Closed | `DEF-006`, `POST /book`, [tests/test_wallet_idempotency.py](tests/test_wallet_idempotency.py), plus [tests/test_regression.py](tests/test_regression.py) for the debit arithmetic and the replay contract |
 | 06 Manual reservation import | Closed | Not reproduced in the mock |
-| 07 Booking status mismatch | In Progress | `DEF-005`, `POST /hold` and `POST /book`, `tests/test_booking_status.py`, plus `tests/test_regression.py` for reference and state separation |
-| 08 Baggage allowance mismatch | Closed | `DEF-003`, `GET /offers/<id>/baggage`, `tests/test_baggage.py` |
+| 07 Booking status mismatch | In Progress | `DEF-005`, `POST /hold` and `POST /book`, [tests/test_booking_status.py](tests/test_booking_status.py), plus [tests/test_regression.py](tests/test_regression.py) for reference and state separation |
+| 08 Baggage allowance mismatch | Closed | `DEF-003`, `GET /offers/<id>/baggage`, [tests/test_baggage.py](tests/test_baggage.py) |
 | 09 OTP delivery interruption | Closed | Not reproduced in the mock |
 
 Three of the nine cases are not reproduced here. The mock covers supplier, pricing, booking and wallet behaviour; it does not model import configuration or message delivery, so those cases stay written up without a runnable example rather than pretending to a reproduction they do not have.
