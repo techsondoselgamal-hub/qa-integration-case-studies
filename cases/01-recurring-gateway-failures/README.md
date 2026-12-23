@@ -46,17 +46,26 @@ The impact was not limited to one search or one user. Failures appeared during l
 
 ## Portfolio Reproduction
 
-The failure pattern is reproduced in the mock supplier, so the behaviour can be checked without any production access.
+The mock supplier walks the incident as three days of partner journeys rather than one failing call: four partner accounts log in, search two routes and book, with a retry after every gateway error, while the mock's clock moves one day at a time. The failure pattern is deterministic per account, endpoint and hour, so a retry inside the same hour meets the same failing dependency, which is why the incident recurred instead of clearing.
 
 | Item | Detail |
 |---|---|
-| Endpoint | `POST /ticket` |
+| Endpoints | `POST /login`, `GET /search`, `POST /book`, `POST /ticket`, `POST /test/clock` |
 | Seeded defect | `DEF-004` |
-| Test | `tests/test_issuance.py::test_first_ticket_attempt_is_not_a_gateway_error` |
-| What the mock does | The first two ticket attempts for a booking return a generic `502 Bad Gateway` body, then the third succeeds. |
-| What a correct service does | Issues a ticket, or returns a specific and traceable error, on the first attempt. |
+| Test | `tests/test_gateway_scenario.py::test_three_days_of_partner_journeys_complete`, plus `tests/test_issuance.py::test_first_ticket_attempt_is_not_a_gateway_error` for the ticket side |
+| What the mock does | Inside a three day window, partner sessions hit generic `502`s on login, search and booking, and the first two ticket attempts return `502`. |
+| What a correct service does | Completes every journey, or returns a specific and traceable error on the first attempt. |
 
-The test is marked as an expected failure, so the suite stays green while the defect is seeded. Removing the marker and setting the defect to disabled in `mock_supplier/defects.py` is the same change a fix would require.
+The scenario test walks these steps in order:
+
+1. `POST /login` for a partner account, retried on `502`.
+2. `GET /search` on a route, then the same search again to show the criteria are preserved.
+3. `POST /book` the first offer, retried on `502`.
+4. Repeat for four accounts and two routes.
+5. `POST /test/clock` moves one day forward, and the same journeys run again, three days in total.
+6. Every booking that completed is read back at `GET /bookings/<booking_reference>`.
+
+`POST /test/clock` is a test hook, not a supplier endpoint. It exists so three days of recurrence can be walked in a test instead of waiting.
 
 ### What would close this case
 

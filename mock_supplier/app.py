@@ -11,11 +11,18 @@ Run it with:  flask --app mock_supplier.app run
 from __future__ import annotations
 
 import itertools
+import zlib
 
 from flask import Flask, Response, jsonify, request
 
 from . import defects
-from .data import AGENCIES, AIRPORTS, CARRIERS, CURRENCY, OFFERS
+from .data import AGENCIES, AIRPORTS, CARRIERS, CURRENCY, OFFERS, PARTNER_ACCOUNTS
+
+
+# The simulated clock starts here. The gateway case walks three days of
+# recurrence by moving it, rather than waiting three real days.
+CLOCK_START = 1_800_000_000
+INCIDENT_WINDOW_SECONDS = 72 * 3600
 
 
 def _new_state():
@@ -25,9 +32,12 @@ def _new_state():
         "idempotency": {},
         "ticket_attempts": {},
         "confirmations": {},
+        "sessions": {},
+        "clock": {"now": CLOCK_START},
         "booking_seq": itertools.count(1001),
         "ticket_seq": itertools.count(5001),
         "confirmation_seq": itertools.count(5001),
+        "session_seq": itertools.count(7001),
     }
 
 
@@ -78,6 +88,62 @@ def create_app():
             "baggageSummary": search_baggage(offer),
         }
 
+    def session_account():
+        """The partner account behind this request, if it carries a session."""
+        token = request.headers.get("X-Partner-Session")
+        if not token:
+            return None
+        return state["sessions"].get(token)
+
+    def gateway_fault(account_id, endpoint):
+        """True when the shared gateway is failing for this account, endpoint and hour.
+
+        The pattern is deterministic, so a retry in the same hour hits the same
+        failing dependency, which is what made the incident recur instead of
+        clearing on its own. It only applies inside the incident window and only
+        to partner sessions, so the other cases are unaffected.
+        """
+        if not defects.enabled("DEF-004"):
+            return False
+        elapsed = state["clock"]["now"] - CLOCK_START
+        if elapsed >= INCIDENT_WINDOW_SECONDS:
+            return False
+        hour = elapsed // 3600
+        return zlib.crc32(f"{account_id}:{endpoint}:{hour}".encode()) % 3 == 0
+
+    def gateway_error():
+        return jsonify({"error": "Bad Gateway", "message": "Upstream host unavailable"}), 502
+
+    @app.post("/login")
+    def login():
+        body = request.get_json(silent=True) or {}
+        account_id = body.get("accountId")
+        if account_id not in PARTNER_ACCOUNTS:
+            return jsonify({
+                "error": "invalid_account",
+                "message": "accountId is required and must exist",
+                "knownAccounts": sorted(PARTNER_ACCOUNTS),
+            }), 400
+        if gateway_fault(account_id, "login"):
+            return gateway_error()
+        token = f"SESSION-{next(state['session_seq'])}"
+        state["sessions"][token] = account_id
+        return jsonify({"accountId": account_id, "sessionToken": token, "status": "Authenticated"}), 201
+
+    @app.post("/test/clock")
+    def test_clock():
+        """Test hook: move the mock's simulated clock. Synthetic service only."""
+        body = request.get_json(silent=True) or {}
+        advance = int(body.get("advanceSeconds", 0))
+        state["clock"]["now"] += advance
+        elapsed = state["clock"]["now"] - CLOCK_START
+        return jsonify({
+            "now": state["clock"]["now"],
+            "elapsedSeconds": elapsed,
+            "day": elapsed // 86400,
+            "insideIncidentWindow": elapsed < INCIDENT_WINDOW_SECONDS,
+        })
+
     @app.get("/")
     def index():
         return jsonify({
@@ -96,6 +162,8 @@ def create_app():
                 "GET /wallet/<agency_id>",
                 "POST /confirmations",
                 "GET /statements/<agency_id>",
+                "POST /login",
+                "POST /test/clock",
             ],
             "seededDefects": sorted(defects.SEEDED_DEFECTS),
         })
@@ -106,6 +174,10 @@ def create_app():
 
     @app.get("/search")
     def search():
+        account = session_account()
+        if account and gateway_fault(account, "search"):
+            return gateway_error()
+
         origin = (request.args.get("origin") or "").upper()
         destination = (request.args.get("destination") or "").upper()
         date = request.args.get("date")
@@ -254,6 +326,10 @@ def create_app():
 
     @app.post("/book")
     def book():
+        account = session_account()
+        if account and gateway_fault(account, "book"):
+            return gateway_error()
+
         body = request.get_json(silent=True) or {}
         offer = OFFERS.get(body.get("offerId"))
         agency_id = body.get("agencyId")
@@ -303,6 +379,7 @@ def create_app():
             "currency": CURRENCY,
             "ticketNumber": None,
             "supplierConfirmation": confirmation,
+            "baggageAllowance": dict(offer["baggage"]),
         }
         state["bookings"][reference] = booking
         if idempotency_key:
@@ -382,6 +459,10 @@ def create_app():
 
     @app.post("/ticket")
     def ticket():
+        account = session_account()
+        if account and gateway_fault(account, "ticket"):
+            return gateway_error()
+
         body = request.get_json(silent=True) or {}
         reference = body.get("bookingReference")
         booking = state["bookings"].get(reference)

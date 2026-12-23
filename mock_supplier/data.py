@@ -101,3 +101,11 @@ OFFERS = {
 AGENCIES = {
     "AGENCY-A": {"agencyId": "AGENCY-A", "name": "Agency Alpha (synthetic)", "currency": CURRENCY},
 }
+
+# Partner accounts used by the gateway case. Invented.
+PARTNER_ACCOUNTS = {
+    "PARTNER-A": {"accountId": "PARTNER-A", "name": "Partner Alpha (synthetic)"},
+    "PARTNER-B": {"accountId": "PARTNER-B", "name": "Partner Bravo (synthetic)"},
+    "PARTNER-C": {"accountId": "PARTNER-C", "name": "Partner Charlie (synthetic)"},
+    "PARTNER-D": {"accountId": "PARTNER-D", "name": "Partner Delta (synthetic)"},
+}
