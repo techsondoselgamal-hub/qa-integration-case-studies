@@ -46,8 +46,8 @@ SEEDED_DEFECTS = {
     "DEF-006": {
         "case": "05-duplicate-wallet-deduction",
         "endpoint": "POST /book",
-        "summary": "Repeating a booking request with the same idempotency key debits the agency wallet twice.",
-        "expected": "A repeated request returns the first booking and creates no second debit.",
+        "summary": "A supplier confirmation read twice is processed twice, so one booking leaves two wallet debits, and a repeated booking request with the same idempotency key books and debits again.",
+        "expected": "One confirmation is processed once and one booking leaves one debit, whether the confirmation is read again or the request is retried.",
         "enabled": True,
     },
 }

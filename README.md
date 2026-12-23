@@ -52,7 +52,7 @@ pytest -q
 You should see:
 
 ```
-36 passed, 9 xfailed
+36 passed, 11 xfailed
 ```
 
 ## Run the mock supplier
@@ -86,7 +86,7 @@ pytest -q -m smoke
 ```
 
 ```
-7 passed, 38 deselected
+7 passed, 40 deselected
 ```
 
 Smoke walks the critical path once, in order: health, search, fare rules, hold, book, ticket with a retry. The last step checks that the booking and the wallet agree. If that run fails, there is no point testing deeper.
@@ -96,7 +96,7 @@ pytest -q -m regression
 ```
 
 ```
-9 passed, 35 deselected, 1 xfailed
+9 passed, 37 deselected, 1 xfailed
 ```
 
 Regression pins the behaviour around each seeded defect, so a fix cannot quietly break its neighbours. An ordinary booking still debits exactly the fare. Two different bookings are still two debits. The fare total stays right while the discount line is missing, and ticket issuance still completes after the gateway defect. One test is expected to fail: the duplicate debit itself, which is still seeded.
@@ -106,7 +106,7 @@ pytest -q
 ```
 
 ```
-36 passed, 9 xfailed
+36 passed, 11 xfailed
 ```
 
 ## Endpoints
@@ -123,6 +123,8 @@ pytest -q
 | `POST /ticket` | Issues a ticket for a booking |
 | `GET /bookings/<booking_reference>` | Booking state, ticket number, and the wallet debits attached to it |
 | `GET /wallet/<agency_id>` | Agency wallet balance and its debit ledger |
+| `POST /confirmations` | Reads a supplier confirmation for a booking; a correct service processes each confirmation once |
+| `GET /statements/<agency_id>` | The agency statement: one line per wallet debit, with a duplicate flag |
 
 ## Seeded defects
 
@@ -139,7 +141,7 @@ The mock has six defects built in on purpose. Each one comes from a case, and ea
 
 ## How to read a test run
 
-`36 passed, 9 xfailed` is a clean run.
+`36 passed, 11 xfailed` is a clean run.
 
 An `xfail` is a test aimed at a seeded defect. It runs, it fails, and pytest records the failure as expected. The suite stays green while the defect and the test that catches it sit in plain sight.
 
@@ -155,7 +157,7 @@ Want to see it happen? Set `"enabled": False` for `DEF-006` in `mock_supplier/de
 | 02 Missing supplier results | Closed | `DEF-001`, `GET /search`, [tests/test_search.py](tests/test_search.py) |
 | 03 Fare discount mismatch | Closed | `DEF-002`, `GET /offers/<id>/fare-rules`, [tests/test_fare_rules.py](tests/test_fare_rules.py) |
 | 04 Mixed-carrier rule consistency | Closed | Not reproduced in the mock. The offer served by `GET /offers/<id>/pricing.xml` carries the data shape, but nothing reproduces the rule switch |
-| 05 Duplicate wallet deduction | Closed | `DEF-006`, `POST /book`, [tests/test_wallet_idempotency.py](tests/test_wallet_idempotency.py), plus [tests/test_regression.py](tests/test_regression.py) for the debit arithmetic and the replay contract |
+| 05 Duplicate wallet deduction | Closed | `DEF-006`, `POST /book` and `POST /confirmations`, [tests/test_wallet_idempotency.py](tests/test_wallet_idempotency.py) and [tests/test_wallet_scenario.py](tests/test_wallet_scenario.py) for the whole flow, plus [tests/test_regression.py](tests/test_regression.py) for the debit arithmetic and the replay contract |
 | 06 Manual reservation import | Closed | Not reproduced in the mock |
 | 07 Booking status mismatch | In Progress | `DEF-005`, `POST /hold` and `POST /book`, [tests/test_booking_status.py](tests/test_booking_status.py), plus [tests/test_regression.py](tests/test_regression.py) for reference and state separation |
 | 08 Baggage allowance mismatch | Closed | `DEF-003`, `GET /search` and `GET /offers/<id>/baggage`, [tests/test_baggage.py](tests/test_baggage.py) |

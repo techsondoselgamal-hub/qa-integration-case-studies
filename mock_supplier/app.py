@@ -24,8 +24,10 @@ def _new_state():
         "bookings": {},
         "idempotency": {},
         "ticket_attempts": {},
+        "confirmations": {},
         "booking_seq": itertools.count(1001),
         "ticket_seq": itertools.count(5001),
+        "confirmation_seq": itertools.count(5001),
     }
 
 
@@ -35,15 +37,22 @@ def create_app():
     app.extensions["supplier"] = _new_state()
     state = app.extensions["supplier"]
 
-    def debit(agency_id, booking_reference, amount, kind):
+    def debit(agency_id, booking_reference, amount, kind, confirmation_id=None):
         entry = {
             "bookingReference": booking_reference,
+            "confirmationId": confirmation_id,
             "amount": amount,
             "currency": CURRENCY,
             "kind": kind,
         }
         state["wallet"].setdefault(agency_id, []).append(entry)
         return entry
+
+    def debits_for(agency_id, booking_reference):
+        return [
+            entry for entry in state["wallet"].get(agency_id, [])
+            if entry["bookingReference"] == booking_reference
+        ]
 
     def search_baggage(offer):
         allowance = offer["baggage"]
@@ -85,6 +94,8 @@ def create_app():
                 "POST /ticket",
                 "GET /bookings/<booking_reference>",
                 "GET /wallet/<agency_id>",
+                "POST /confirmations",
+                "GET /statements/<agency_id>",
             ],
             "seededDefects": sorted(defects.SEEDED_DEFECTS),
         })
@@ -266,7 +277,21 @@ def create_app():
         status = "Booked (Confirmed) Offline" if defects.enabled("DEF-005") else "Confirmed"
         amount = offer["fare"]["total"]
 
-        debit(agency_id, reference, amount, "booking")
+        confirmation = {
+            "confirmationId": f"CNF-{next(state['confirmation_seq'])}",
+            "bookingReference": reference,
+            "agencyId": agency_id,
+            "amount": amount,
+            "currency": CURRENCY,
+            "status": "Confirmed",
+        }
+        state["confirmations"][confirmation["confirmationId"]] = {
+            "bookingReference": reference,
+            "agencyId": agency_id,
+            "reads": 0,
+        }
+
+        debit(agency_id, reference, amount, "booking", confirmation["confirmationId"])
 
         booking = {
             "bookingReference": reference,
@@ -277,11 +302,80 @@ def create_app():
             "amount": amount,
             "currency": CURRENCY,
             "ticketNumber": None,
+            "supplierConfirmation": confirmation,
         }
         state["bookings"][reference] = booking
         if idempotency_key:
             state["idempotency"][(agency_id, idempotency_key)] = reference
+        if body.get("timeoutAfterSuccess"):
+            return jsonify({
+                "error": "upstream_timeout",
+                "message": "The supplier accepted the booking but the response timed out. Retry with the same idempotency key.",
+            }), 504
         return jsonify(booking), 201
+
+    @app.post("/confirmations")
+    def ingest_confirmation():
+        """The receiving side reads a supplier confirmation for a booking.
+
+        A correct receiver processes one confirmation once. DEF-006 makes it
+        write a wallet debit every time the same confirmation is read, which is
+        the duplicate read behind case 05.
+        """
+        body = request.get_json(silent=True) or {}
+        confirmation_id = body.get("confirmationId")
+        record = state["confirmations"].get(confirmation_id)
+        if record is None:
+            return jsonify({"error": "unknown_confirmation", "confirmationId": confirmation_id}), 404
+
+        booking = state["bookings"][record["bookingReference"]]
+        record["reads"] += 1
+
+        if defects.enabled("DEF-006"):
+            debit(record["agencyId"], record["bookingReference"], booking["amount"], "confirmation_read", confirmation_id)
+            debited = True
+        else:
+            debited = False
+
+        return jsonify({
+            "confirmationId": confirmation_id,
+            "bookingReference": record["bookingReference"],
+            "processed": True,
+            "reads": record["reads"],
+            "debited": debited,
+            "debitCount": len(debits_for(record["agencyId"], record["bookingReference"])),
+        }), 201 if debited else 200
+
+    @app.get("/statements/<agency_id>")
+    def statement(agency_id):
+        if agency_id not in AGENCIES:
+            return jsonify({"error": "unknown_agency", "agencyId": agency_id}), 404
+
+        entries = state["wallet"].get(agency_id, [])
+        seen = {}
+        for entry in entries:
+            key = entry["confirmationId"] or entry["bookingReference"]
+            seen[key] = seen.get(key, 0) + 1
+
+        lines = []
+        for entry in entries:
+            key = entry["confirmationId"] or entry["bookingReference"]
+            lines.append({
+                "bookingReference": entry["bookingReference"],
+                "confirmationId": entry["confirmationId"],
+                "amount": entry["amount"],
+                "currency": entry["currency"],
+                "kind": entry["kind"],
+                "duplicate": seen[key] > 1,
+            })
+
+        return jsonify({
+            "agencyId": agency_id,
+            "currency": CURRENCY,
+            "balance": round(sum(entry["amount"] for entry in entries), 2),
+            "lineCount": len(lines),
+            "lines": lines,
+        })
 
     @app.post("/ticket")
     def ticket():

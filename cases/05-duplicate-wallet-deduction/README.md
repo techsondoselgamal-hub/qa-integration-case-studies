@@ -47,17 +47,27 @@ The refund corrected the balance but it did not explain the second debit, so the
 
 ## Portfolio Reproduction
 
-The mock supplier reproduces the effect the incident showed, at `POST /book`: one booking handled twice leaves two wallet debits behind. It is a stand-in for the duplicate read rather than a copy of the production path, and the control it exercises is the one the incident needed, one debit per booking reference.
+The mock supplier walks the incident as a flow rather than a single call: a booking is created, the receiving side reads the supplier confirmation twice, the wallet and the statement are read the way the agency reads them, the booking is retried with the same idempotency key, and a timeout that landed after the booking had already succeeded is recovered.
 
 | Item | Detail |
 |---|---|
-| Endpoint | `POST /book` |
+| Endpoints | `POST /book`, `POST /confirmations`, `GET /wallet/<agency_id>`, `GET /statements/<agency_id>` |
 | Seeded defect | `DEF-006` |
-| Test | `tests/test_wallet_idempotency.py::test_repeated_booking_request_debits_the_wallet_once` |
-| What the mock does | A second identical request creates a second booking and a second wallet debit. |
-| What a correct service does | Returns the first booking and creates no second debit. |
+| Tests | `tests/test_wallet_scenario.py::test_one_booking_survives_the_confirmation_flow` and `::test_timeout_after_success_recovers_without_a_second_debit`, plus the single-call checks in `tests/test_wallet_idempotency.py` |
+| What the mock does | Every read of the same confirmation writes another wallet debit, and a repeated booking request books and debits again. |
+| What a correct service does | Processes each confirmation once, returns the first booking for a repeated request, and leaves one debit per booking. |
 
-The wallet ledger is exposed at `GET /wallet/<agency_id>` and the debits attached to a booking at `GET /bookings/<booking_reference>`, which is the same reconciliation view the incident needed.
+The scenario test walks these steps in order:
+
+1. `POST /book` creates the booking and returns a supplier confirmation.
+2. `POST /confirmations` reads that confirmation.
+3. `POST /confirmations` reads the same confirmation again, as the receiving side did in the incident.
+4. `GET /wallet/<agency_id>` must still show one debit.
+5. `GET /statements/<agency_id>` must show one line for that booking, with no duplicate flag.
+6. `POST /book` with the same idempotency key returns the first booking and does not debit again.
+7. A booking whose response times out after the supplier accepted it is recovered by the same retry, with one debit and one statement line.
+
+It is a stand-in for the duplicate read rather than a copy of the production path, and the control it exercises is the one the incident needed: one debit per booking reference.
 
 ### What closed this case
 
