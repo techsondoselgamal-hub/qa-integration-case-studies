@@ -50,6 +50,26 @@ The defect was not simply that one airline was necessarily correct. The core pro
 
 The inconsistency was resolved, the mixed-carrier flow was retested across the affected booking stages, and the case was closed. The portfolio records the verified consistency objective without presenting an unsupported airline as the universal business-rule owner.
 
+## Portfolio Reproduction
+
+The mock supplier walks the rule across the booking stages rather than serving a payload: the mixed itinerary is searched, held, and booked, and the rule each stage applied is read back and compared. The fallback is exercised too, for the case where the fare owner field is unavailable.
+
+| Item | Detail |
+|---|---|
+| Endpoints | `GET /search`, `POST /hold`, `POST /book`, `GET /offers/<offer_id>/rule` |
+| Seeded defect | `DEF-007` |
+| Test | `tests/test_mixed_carrier_scenario.py::test_the_same_rule_applies_at_hold_and_at_execution` and `::test_a_missing_fare_owner_falls_back_deterministically` |
+| What the mock does | The hold applies Carrier B's discount, the plating carrier, and execution recalculates with Carrier A, so the carrier, the discount and the total all move between stages. |
+| What a correct service does | Uses one carrier-selection rule for the same itinerary at every stage, and names the fallback when the fare owner is missing. |
+
+The scenario test walks these steps in order:
+
+1. `GET /search` for the mixed-carrier market and find the two-segment itinerary.
+2. `POST /hold` it and read the rule the hold applied: carrier, basis, discount, total.
+3. `POST /book` the same itinerary and read the rule execution applied.
+4. Compare the two: the carrier must be the same, so the discount and the total must be the same.
+5. `GET /offers/<offer_id>/rule?fareOwner=missing` twice, to show the fallback is named and deterministic.
+
 ## Supporting Synthetic Evidence
 
 See [synthetic-pricing-response.xml](synthetic-pricing-response.xml) for a reduced privacy-safe example of the response fields used in the analysis.

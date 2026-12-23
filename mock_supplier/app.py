@@ -74,6 +74,36 @@ def create_app():
             return {"pieces": 2, "weightKg": 23}
         return {"pieces": 1, "weightKg": allowance["value"]}
 
+    def rule_quote(offer, stage="hold", fare_owner_missing=False):
+        """The discount the carrier-selection rule produces for this offer at this stage.
+
+        One itinerary-level rule: the plating carrier owns the commercial
+        calculation. When the fare owner is missing, the rule falls back to the
+        first segment's marketing carrier and says so, so the fallback is
+        traceable rather than silent.
+        """
+        plating = offer["carrier"]
+        if fare_owner_missing:
+            carrier = offer["segments"][0]["marketingCarrier"]
+            basis = "fallback:first-segment-marketing-carrier"
+        elif stage == "execute" and defects.enabled("DEF-007"):
+            carrier = offer["segments"][0]["marketingCarrier"]
+            basis = "execution:first-segment-marketing-carrier"
+        else:
+            carrier = plating
+            basis = "plating-carrier"
+
+        fare = offer["fare"]
+        discount = fare["discount"] if carrier == plating else 0.0
+        total = round(fare["baseFare"] + fare["taxes"] + fare["markup"] - discount, 2)
+        return {
+            "stage": stage,
+            "carrier": carrier,
+            "basis": basis,
+            "discount": discount,
+            "total": total,
+        }
+
     def offer_summary(offer):
         return {
             "offerId": offer["offerId"],
@@ -173,6 +203,7 @@ def create_app():
                 "POST /config/providers",
                 "GET /channels/<channel_id>/price",
                 "GET /offers/<offer_id>/rules",
+                "GET /offers/<offer_id>/rule",
             ],
             "seededDefects": sorted(defects.SEEDED_DEFECTS),
         })
@@ -344,6 +375,7 @@ def create_app():
             "carrier": offer["carrier"],
             "status": status,
             "total": offer["fare"]["total"],
+            "rule": rule_quote(offer, "hold"),
         }
         state["holds"][reference] = record
         state["bookings"][reference] = record
@@ -452,6 +484,16 @@ def create_app():
             "total": offer["fare"]["total"],
         })
 
+    @app.get("/offers/<offer_id>/rule")
+    def rule(offer_id):
+        """The carrier-selection rule applied to this offer at a named stage."""
+        offer = OFFERS.get(offer_id)
+        if offer is None:
+            return jsonify({"error": "unknown_offer", "offerId": offer_id}), 404
+        stage = request.args.get("stage", "hold")
+        missing = request.args.get("fareOwner") == "missing"
+        return jsonify({"offerId": offer_id, **rule_quote(offer, stage, missing)})
+
     @app.get("/offers/<offer_id>/rules")
     def rules(offer_id):
         """Whether the offer's discount rule applies to a given booking class."""
@@ -523,6 +565,7 @@ def create_app():
             "ticketNumber": None,
             "supplierConfirmation": confirmation,
             "baggageAllowance": dict(offer["baggage"]),
+            "rule": rule_quote(offer, "execute"),
         }
         state["bookings"][reference] = booking
         if idempotency_key:

@@ -43,6 +43,13 @@ SEEDED_DEFECTS = {
         "expected": "Each outcome maps to one unambiguous state: Held, Confirmed or Failed.",
         "enabled": True,
     },
+    "DEF-007": {
+        "case": "04-mixed-carrier-rule-consistency",
+        "endpoint": "POST /hold, POST /book",
+        "summary": "The execution stage recalculates the discount with the first segment's marketing carrier instead of the plating carrier the hold used.",
+        "expected": "One carrier-selection rule is used for the same itinerary at every stage, with a documented fallback when the fare owner is missing.",
+        "enabled": True,
+    },
     "DEF-006": {
         "case": "05-duplicate-wallet-deduction",
         "endpoint": "POST /book",
