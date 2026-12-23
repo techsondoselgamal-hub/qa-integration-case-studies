@@ -43,6 +43,13 @@ SEEDED_DEFECTS = {
         "expected": "Each outcome maps to one unambiguous state: Held, Confirmed or Failed.",
         "enabled": True,
     },
+    "DEF-008": {
+        "case": "09-otp-delivery-interruption",
+        "endpoint": "POST /otp/request, POST /otp/<request_id>/resend",
+        "summary": "The shared dispatch step fails, so the code is generated but never leaves the platform on either channel.",
+        "expected": "A generated code is dispatched on every configured channel, and a failed channel is reported as a channel failure rather than a silent non-delivery.",
+        "enabled": True,
+    },
     "DEF-007": {
         "case": "04-mixed-carrier-rule-consistency",
         "endpoint": "POST /hold, POST /book",

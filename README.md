@@ -52,7 +52,7 @@ pytest -q
 You should see:
 
 ```
-38 passed, 18 xfailed
+38 passed, 19 xfailed
 ```
 
 ## Run the mock supplier
@@ -86,7 +86,7 @@ pytest -q -m smoke
 ```
 
 ```
-7 passed, 48 deselected
+7 passed, 49 deselected
 ```
 
 Smoke walks the critical path once, in order: health, search, fare rules, hold, book, ticket with a retry. The last step checks that the booking and the wallet agree. If that run fails, there is no point testing deeper.
@@ -96,7 +96,7 @@ pytest -q -m regression
 ```
 
 ```
-9 passed, 45 deselected, 1 xfailed
+9 passed, 46 deselected, 1 xfailed
 ```
 
 Regression pins the behaviour around each seeded defect, so a fix cannot quietly break its neighbours. An ordinary booking still debits exactly the fare. Two different bookings are still two debits. The fare total stays right while the discount line is missing, and ticket issuance still completes after the gateway defect. One test is expected to fail: the duplicate debit itself, which is still seeded.
@@ -106,7 +106,7 @@ pytest -q
 ```
 
 ```
-38 passed, 18 xfailed
+38 passed, 19 xfailed
 ```
 
 ## Endpoints
@@ -135,10 +135,13 @@ pytest -q
 | `GET /channels/<channel_id>/price` | A reference amount for the same offer from another channel |
 | `GET /offers/<offer_id>/rules` | Whether the offer's discount rule applies to a booking class |
 | `GET /offers/<offer_id>/rule` | The carrier-selection rule applied at a named stage, and the fallback when the fare owner is missing |
+| `POST /otp/request` | Generates a one-time code and dispatches it on every configured channel |
+| `POST /otp/<request_id>/resend` | Resends inside the cooldown rules |
+| `POST /otp/<request_id>/verify` | Checks a code against expiry and the attempt limit |
 
 ## Seeded defects
 
-The mock has nine defects built in on purpose. Each one comes from a case, and each one is listed in `mock_supplier/defects.py`.
+The mock has eight defects built in on purpose. Each one comes from a case, and each one is listed in `mock_supplier/defects.py`.
 
 | ID | Case | Endpoint | What the mock does | What a correct service does | Test |
 |---|---|---|---|---|---|
@@ -149,10 +152,11 @@ The mock has nine defects built in on purpose. Each one comes from a case, and e
 | DEF-005 | 07 Booking status mismatch | `POST /hold`, `POST /book`, `POST /reconcile` | A hold returns `Hold Offline`, a booking returns `Booked (Confirmed) Offline`, and an uncertain hold reconciles to `Hold Offline` | Maps each outcome to one state: Held, Confirmed, Failed or Uncertain | `tests/test_booking_status_scenario.py`, `tests/test_booking_status.py` |
 | DEF-006 | 05 Duplicate wallet deduction | `POST /book` | The same request repeated with the same idempotency key debits the wallet twice | Returns the first booking and creates no second debit | `tests/test_wallet_idempotency.py` |
 | DEF-007 | 04 Mixed-carrier rule consistency | `POST /hold`, `POST /book` | The hold applies the plating carrier's discount and execution recalculates with the first segment's marketing carrier | One carrier-selection rule at every stage, with a named fallback when the fare owner is missing | `tests/test_mixed_carrier_scenario.py` |
+| DEF-008 | 09 OTP delivery interruption | `POST /otp/request`, `POST /otp/<id>/resend` | The shared dispatch step fails, so the code is generated but never leaves the platform on either channel | Dispatches on every configured channel, and reports a channel failure as a failure rather than a silent non-delivery | `tests/test_otp_scenario.py` |
 
 ## How to read a test run
 
-`38 passed, 18 xfailed` is a clean run.
+`38 passed, 19 xfailed` is a clean run.
 
 An `xfail` is a test aimed at a seeded defect. It runs, it fails, and pytest records the failure as expected. The suite stays green while the defect and the test that catches it sit in plain sight.
 
@@ -172,7 +176,7 @@ Want to see it happen? Set `"enabled": False` for `DEF-006` in `mock_supplier/de
 | 06 Manual reservation import | Closed | Not reproduced in the mock |
 | 07 Booking status mismatch | In Progress | `DEF-005`, `POST /hold`, `GET /holds/<id>` and `POST /reconcile`, [tests/test_booking_status_scenario.py](tests/test_booking_status_scenario.py) for the state model and the uncertain hold, plus [tests/test_booking_status.py](tests/test_booking_status.py) |
 | 08 Baggage allowance mismatch | Closed | `DEF-003`, `GET /search`, `POST /book` and `GET /offers/<id>/baggage`, [tests/test_baggage_scenario.py](tests/test_baggage_scenario.py) for search through booking, plus [tests/test_baggage.py](tests/test_baggage.py) |
-| 09 OTP delivery interruption | Closed | Not reproduced in the mock |
+| 09 OTP delivery interruption | Closed | `DEF-008`, `POST /otp/request`, `POST /otp/<id>/resend` and `POST /otp/<id>/verify`, [tests/test_otp_scenario.py](tests/test_otp_scenario.py) for request through lockout |
 
 Three of the nine are not reproduced here. The mock covers supplier, pricing, booking and wallet behaviour. It does not model import configuration or message delivery, so those three stay as write-ups, with no pretend example.
 

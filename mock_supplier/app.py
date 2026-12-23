@@ -34,12 +34,14 @@ def _new_state():
         "confirmations": {},
         "sessions": {},
         "holds": {},
+        "otp": {},
         "providers": {"CA": True, "CB": True},
         "clock": {"now": CLOCK_START},
         "booking_seq": itertools.count(1001),
         "ticket_seq": itertools.count(5001),
         "confirmation_seq": itertools.count(5001),
         "session_seq": itertools.count(7001),
+        "otp_seq": itertools.count(9001),
     }
 
 
@@ -204,6 +206,9 @@ def create_app():
                 "GET /channels/<channel_id>/price",
                 "GET /offers/<offer_id>/rules",
                 "GET /offers/<offer_id>/rule",
+                "POST /otp/request",
+                "POST /otp/<request_id>/resend",
+                "POST /otp/<request_id>/verify",
             ],
             "seededDefects": sorted(defects.SEEDED_DEFECTS),
         })
@@ -415,6 +420,100 @@ def create_app():
             record["status"] = "Booked (Confirmed) Offline" if defects.enabled("DEF-005") else "Confirmed"
         record["reconciled"] = True
         return jsonify(record), 200
+
+    OTP_COOLDOWN_SECONDS = 60
+    OTP_EXPIRY_SECONDS = 300
+    OTP_ATTEMPT_LIMIT = 3
+
+    def dispatch_otp(record):
+        """Generate a code and send it on every configured channel.
+
+        One shared dispatch step for both channels, which is why a failure in it
+        takes email and SMS down together rather than one at a time.
+        """
+        now = state["clock"]["now"]
+        record["code"] = f"{next(state['otp_seq'])}"
+        record["issuedAt"] = now
+        record["expiresAt"] = now + OTP_EXPIRY_SECONDS
+        record["lastSentAt"] = now
+        record["attempts"] = 0
+        record["locked"] = False
+        status = "dispatch_failed" if defects.enabled("DEF-008") else "delivered"
+        record["deliveries"] = [
+            {"channel": channel, "status": status, "at": now}
+            for channel in record["channels"]
+        ]
+        return record["deliveries"]
+
+    @app.post("/otp/request")
+    def otp_request():
+        body = request.get_json(silent=True) or {}
+        account_id = body.get("accountId")
+        channels = body.get("channels") or ["email", "sms"]
+        if not account_id:
+            return jsonify({"error": "invalid_account", "message": "accountId is required"}), 400
+        if not channels:
+            return jsonify({"error": "invalid_channels", "message": "at least one channel is required"}), 400
+
+        request_id = f"OTP-{next(state['otp_seq'])}"
+        record = {"requestId": request_id, "accountId": account_id, "channels": list(channels)}
+        deliveries = dispatch_otp(record)
+        state["otp"][request_id] = record
+        return jsonify({
+            "notice": "Synthetic service: the code is returned here so a test can verify it.",
+            "requestId": request_id,
+            "accountId": account_id,
+            "channels": record["channels"],
+            "deliveries": deliveries,
+            "code": record["code"],
+            "expiresAt": record["expiresAt"],
+            "cooldownSeconds": OTP_COOLDOWN_SECONDS,
+        }), 201
+
+    @app.post("/otp/<request_id>/resend")
+    def otp_resend(request_id):
+        record = state["otp"].get(request_id)
+        if record is None:
+            return jsonify({"error": "unknown_request", "requestId": request_id}), 404
+
+        elapsed = state["clock"]["now"] - record["lastSentAt"]
+        if elapsed < OTP_COOLDOWN_SECONDS:
+            return jsonify({
+                "error": "cooldown",
+                "message": "A code was sent moments ago",
+                "retryAfterSeconds": OTP_COOLDOWN_SECONDS - elapsed,
+            }), 429
+
+        deliveries = dispatch_otp(record)
+        return jsonify({
+            "requestId": request_id,
+            "deliveries": deliveries,
+            "code": record["code"],
+            "expiresAt": record["expiresAt"],
+        }), 200
+
+    @app.post("/otp/<request_id>/verify")
+    def otp_verify(request_id):
+        record = state["otp"].get(request_id)
+        if record is None:
+            return jsonify({"error": "unknown_request", "requestId": request_id}), 404
+        if record["locked"]:
+            return jsonify({"error": "locked", "message": "Too many attempts"}), 423
+        if state["clock"]["now"] >= record["expiresAt"]:
+            return jsonify({"error": "expired", "message": "The code has expired"}), 410
+
+        body = request.get_json(silent=True) or {}
+        if body.get("code") != record["code"]:
+            record["attempts"] += 1
+            if record["attempts"] >= OTP_ATTEMPT_LIMIT:
+                record["locked"] = True
+                return jsonify({"error": "locked", "message": "Too many attempts"}), 423
+            return jsonify({
+                "error": "invalid_code",
+                "attemptsRemaining": OTP_ATTEMPT_LIMIT - record["attempts"],
+            }), 401
+
+        return jsonify({"requestId": request_id, "status": "verified"}), 200
 
     @app.get("/supplier/availability")
     def supplier_availability():

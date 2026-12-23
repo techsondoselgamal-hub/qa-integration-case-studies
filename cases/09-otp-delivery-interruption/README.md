@@ -49,6 +49,27 @@ Testing both channels was important because it reduced the likelihood of treatin
 
 OTP delivery was restored, the affected channels were retested successfully, and the case was closed.
 
+## Portfolio Reproduction
+
+The mock supplier walks the flow rather than reporting a non-delivery: a code is requested on two channels, dispatched, resent inside and after the cooldown, left to expire, and finally locked by the attempt limit. Both channels go through one dispatch step, which is why the defect takes them down together.
+
+| Item | Detail |
+|---|---|
+| Endpoints | `POST /otp/request`, `POST /otp/<request_id>/resend`, `POST /otp/<request_id>/verify`, `POST /test/clock` |
+| Seeded defect | `DEF-008` |
+| Test | `tests/test_otp_scenario.py::test_a_code_reaches_both_channels_and_the_limits_hold` |
+| What the mock does | The code is generated, but the shared dispatch step fails, so email and SMS both report a dispatch failure and nothing arrives. |
+| What a correct service does | Dispatches the code on every configured channel and reports a channel failure as a failure rather than a silent non-delivery. |
+
+The scenario test walks these steps in order:
+
+1. `POST /otp/request` for both channels and read the delivery report for each one.
+2. Confirm both channels carry the code, so neither failed on its own.
+3. `POST /otp/<request_id>/resend` immediately, which must be refused with a cooldown and a wait time.
+4. `POST /test/clock` past the cooldown, then resend, which must go out on both channels again.
+5. `POST /test/clock` past the expiry, then verify, which must be refused as expired.
+6. Three wrong codes, which must end in a lockout, and the correct code must not unlock it.
+
 ## Skills Demonstrated
 
 Authentication testing, multi-channel validation, lifecycle analysis, negative and boundary testing, security controls, recovery testing, and retesting.
