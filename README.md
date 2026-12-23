@@ -181,7 +181,7 @@ Want to see it happen? Set `"enabled": False` for `DEF-006` in `mock_supplier/de
 | 08 Baggage allowance mismatch | Closed | `DEF-003`, `GET /search`, `POST /book` and `GET /offers/<id>/baggage`, [tests/test_baggage_scenario.py](tests/test_baggage_scenario.py) for search through booking, plus [tests/test_baggage.py](tests/test_baggage.py) |
 | 09 OTP delivery interruption | Closed | `DEF-008`, `POST /otp/request`, `POST /otp/<id>/resend` and `POST /otp/<id>/verify`, [tests/test_otp_scenario.py](tests/test_otp_scenario.py) for request through lockout |
 
-Three of the nine are not reproduced here. The mock covers supplier, pricing, booking and wallet behaviour. It does not model import configuration or message delivery, so those three stay as write-ups, with no pretend example.
+All nine are reproduced here. Each one has a scenario test that walks its flow in order and fails while its defect is seeded. The mock is still a stand-in, not a copy of any production system, and every defect it carries is listed in `mock_supplier/defects.py`.
 
 ## What this demonstrates
 
