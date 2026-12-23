@@ -331,7 +331,10 @@ def create_app():
         booking = state["bookings"][record["bookingReference"]]
         record["reads"] += 1
 
-        if defects.enabled("DEF-006"):
+        # The first read confirms the debit already written at booking time.
+        # A second read of the same confirmation must be a no-op; with DEF-006
+        # it writes the duplicate deduction the incident showed.
+        if defects.enabled("DEF-006") and record["reads"] > 1:
             debit(record["agencyId"], record["bookingReference"], booking["amount"], "confirmation_read", confirmation_id)
             debited = True
         else:
