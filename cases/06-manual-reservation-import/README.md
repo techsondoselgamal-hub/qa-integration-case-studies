@@ -48,6 +48,26 @@ The rejection also occurred through another related import context for the same 
 
 The import issue was resolved, the affected matching-configuration workflow was retested successfully, and the case was closed.
 
+## Portfolio Reproduction
+
+The mock supplier walks the import rather than rejecting it blindly: a reservation is created under a profile, imported through the first authorised context, offered again through the second, and then tested against the checks that should refuse a wrong context and a mismatched profile.
+
+| Item | Detail |
+|---|---|
+| Endpoints | `POST /reservations`, `POST /import` |
+| Seeded defect | `DEF-009` |
+| Test | `tests/test_import_scenario.py::test_a_reservation_imports_and_the_checks_still_refuse_the_wrong_cases` |
+| What the mock does | The import rejects the reservation at the start, before the authorisation, mapping, status, pricing or duplicate checks run, in every context. |
+| What a correct service does | Runs the checks in order, imports when they pass, and names the check that failed when one does not. |
+
+The scenario test walks these steps in order:
+
+1. `POST /reservations` under the known profile.
+2. `POST /import` through the first authorised context, and read the five checks.
+3. `POST /import` the same reservation through the second authorised context, which is a duplicate rather than a rejection.
+4. `POST /import` through a context the profile is not authorised for, which is refused by the authorisation check.
+5. `POST /import` a reservation created under another profile, which is refused by the mapping check.
+
 ## Skills Demonstrated
 
 Configuration testing, workflow validation, requirement analysis, negative testing, duplicate prevention, defect reporting, and retesting.

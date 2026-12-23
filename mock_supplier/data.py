@@ -109,3 +109,19 @@ PARTNER_ACCOUNTS = {
     "PARTNER-C": {"accountId": "PARTNER-C", "name": "Partner Charlie (synthetic)"},
     "PARTNER-D": {"accountId": "PARTNER-D", "name": "Partner Delta (synthetic)"},
 }
+
+# Distribution profiles for the manual import case. Invented.
+DISTRIBUTION_PROFILES = {
+    "PROFILE-A": {
+        "profileId": "PROFILE-A",
+        "name": "Profile Alpha (synthetic)",
+        "market": "EG",
+        "authorizedContexts": ["IMPORT-WEB", "IMPORT-API"],
+    },
+    "PROFILE-B": {
+        "profileId": "PROFILE-B",
+        "name": "Profile Bravo (synthetic)",
+        "market": "AE",
+        "authorizedContexts": ["IMPORT-WEB"],
+    },
+}

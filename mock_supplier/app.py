@@ -16,7 +16,7 @@ import zlib
 from flask import Flask, Response, jsonify, request
 
 from . import defects
-from .data import AGENCIES, AIRPORTS, CARRIERS, CURRENCY, OFFERS, PARTNER_ACCOUNTS
+from .data import AGENCIES, AIRPORTS, CARRIERS, CURRENCY, DISTRIBUTION_PROFILES, OFFERS, PARTNER_ACCOUNTS
 
 
 # The simulated clock starts here. The gateway case walks three days of
@@ -35,6 +35,8 @@ def _new_state():
         "sessions": {},
         "holds": {},
         "otp": {},
+        "reservations": {},
+        "imported": set(),
         "providers": {"CA": True, "CB": True},
         "clock": {"now": CLOCK_START},
         "booking_seq": itertools.count(1001),
@@ -42,6 +44,7 @@ def _new_state():
         "confirmation_seq": itertools.count(5001),
         "session_seq": itertools.count(7001),
         "otp_seq": itertools.count(9001),
+        "reservation_seq": itertools.count(3001),
     }
 
 
@@ -209,6 +212,8 @@ def create_app():
                 "POST /otp/request",
                 "POST /otp/<request_id>/resend",
                 "POST /otp/<request_id>/verify",
+                "POST /reservations",
+                "POST /import",
             ],
             "seededDefects": sorted(defects.SEEDED_DEFECTS),
         })
@@ -444,6 +449,75 @@ def create_app():
             for channel in record["channels"]
         ]
         return record["deliveries"]
+
+    @app.post("/reservations")
+    def create_reservation():
+        """A reservation created under a distribution profile, before import."""
+        body = request.get_json(silent=True) or {}
+        profile_id = body.get("profile")
+        profile = DISTRIBUTION_PROFILES.get(profile_id)
+        if profile is None:
+            return jsonify({"error": "unknown_profile", "profile": profile_id}), 404
+        total = float(body.get("total", 0))
+        reference = f"RSV-{next(state['reservation_seq'])}"
+        reservation = {
+            "reservationId": reference,
+            "profile": profile_id,
+            "market": profile["market"],
+            "status": "New",
+            "total": total,
+            "currency": CURRENCY,
+        }
+        state["reservations"][reference] = reservation
+        return jsonify(reservation), 201
+
+    @app.post("/import")
+    def import_reservation():
+        """Import a reservation, running the checks the case names, in order."""
+        body = request.get_json(silent=True) or {}
+        reservation = state["reservations"].get(body.get("reservationId"))
+        if reservation is None:
+            return jsonify({"error": "unknown_reservation", "reservationId": body.get("reservationId")}), 404
+
+        if defects.enabled("DEF-009"):
+            return jsonify({
+                "status": "rejected",
+                "stage": "start",
+                "message": "The reservation was rejected at the start of the import",
+                "checks": {},
+            }), 422
+
+        profile_id = body.get("profile")
+        context = body.get("context")
+        profile = DISTRIBUTION_PROFILES.get(profile_id)
+        checks = {
+            "authorisation": bool(profile and context in profile["authorizedContexts"]),
+            "mapping": bool(
+                profile
+                and reservation["profile"] == profile_id
+                and reservation["market"] == profile["market"]
+            ),
+            "status": reservation["status"] == "New",
+            "pricing": reservation["total"] > 0,
+            "duplicate": reservation["reservationId"] in state["imported"],
+        }
+
+        if not checks["authorisation"]:
+            return jsonify({"status": "rejected", "checks": checks}), 403
+        if checks["duplicate"]:
+            return jsonify({"status": "duplicate", "reservationId": reservation["reservationId"], "checks": checks}), 409
+        if not (checks["mapping"] and checks["status"] and checks["pricing"]):
+            return jsonify({"status": "rejected", "checks": checks}), 422
+
+        state["imported"].add(reservation["reservationId"])
+        reservation["status"] = "Imported"
+        return jsonify({
+            "status": "imported",
+            "reservationId": reservation["reservationId"],
+            "profile": profile_id,
+            "context": context,
+            "checks": checks,
+        }), 201
 
     @app.post("/otp/request")
     def otp_request():

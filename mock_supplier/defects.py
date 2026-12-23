@@ -43,6 +43,13 @@ SEEDED_DEFECTS = {
         "expected": "Each outcome maps to one unambiguous state: Held, Confirmed or Failed.",
         "enabled": True,
     },
+    "DEF-009": {
+        "case": "06-manual-reservation-import",
+        "endpoint": "POST /import",
+        "summary": "The import rejects the reservation at the start, before any of the authorisation, mapping, status, pricing or duplicate checks run, in every context.",
+        "expected": "The import runs the checks in order and reports which one failed, so an authorised profile and context imports and a real problem names itself.",
+        "enabled": True,
+    },
     "DEF-008": {
         "case": "09-otp-delivery-interruption",
         "endpoint": "POST /otp/request, POST /otp/<request_id>/resend",
