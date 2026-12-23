@@ -154,11 +154,11 @@ Want to see it happen? Set `"enabled": False` for `DEF-006` in `mock_supplier/de
 | 01 Recurring gateway failures | In Progress | `DEF-004`, `POST /ticket`, [tests/test_issuance.py](tests/test_issuance.py), plus [tests/test_regression.py](tests/test_regression.py) for the behaviour around it |
 | 02 Missing supplier results | Closed | `DEF-001`, `GET /search`, [tests/test_search.py](tests/test_search.py) |
 | 03 Fare discount mismatch | Closed | `DEF-002`, `GET /offers/<id>/fare-rules`, [tests/test_fare_rules.py](tests/test_fare_rules.py) |
-| 04 Mixed-carrier rule consistency | Closed | The synthetic pricing payload is served by `GET /offers/<id>/pricing.xml` |
+| 04 Mixed-carrier rule consistency | Closed | Not reproduced in the mock. The offer served by `GET /offers/<id>/pricing.xml` carries the data shape, but nothing reproduces the rule switch |
 | 05 Duplicate wallet deduction | Closed | `DEF-006`, `POST /book`, [tests/test_wallet_idempotency.py](tests/test_wallet_idempotency.py), plus [tests/test_regression.py](tests/test_regression.py) for the debit arithmetic and the replay contract |
 | 06 Manual reservation import | Closed | Not reproduced in the mock |
 | 07 Booking status mismatch | In Progress | `DEF-005`, `POST /hold` and `POST /book`, [tests/test_booking_status.py](tests/test_booking_status.py), plus [tests/test_regression.py](tests/test_regression.py) for reference and state separation |
-| 08 Baggage allowance mismatch | Closed | `DEF-003`, `GET /offers/<id>/baggage`, [tests/test_baggage.py](tests/test_baggage.py) |
+| 08 Baggage allowance mismatch | Closed | `DEF-003`, `GET /search` and `GET /offers/<id>/baggage`, [tests/test_baggage.py](tests/test_baggage.py) |
 | 09 OTP delivery interruption | Closed | Not reproduced in the mock |
 
 Three of the nine are not reproduced here. The mock covers supplier, pricing, booking and wallet behaviour. It does not model import configuration or message delivery, so those three stay as write-ups, with no pretend example.
