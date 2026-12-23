@@ -48,6 +48,27 @@ The investigation needed to separate a genuine calculation defect from a correct
 
 The pricing issue was resolved, the affected behavior was retested, and the case was closed. The public case focuses on the QA reconciliation method and confirmed user-facing behavior rather than internal implementation details.
 
+## Portfolio Reproduction
+
+The mock supplier walks the reconciliation in order: the reference amount from another channel, the fare card, the rule that produced the discount, and the same offer at hold and at booking.
+
+| Item | Detail |
+|---|---|
+| Endpoints | `GET /channels/<channel_id>/price`, `GET /offers/<offer_id>/fare-rules`, `GET /offers/<offer_id>/rules`, `POST /hold`, `POST /book` |
+| Seeded defect | `DEF-002` |
+| Tests | `tests/test_fare_scenario.py::test_the_total_reconciles_from_the_card_to_the_booking`, plus the single-call checks in `tests/test_fare_rules.py` |
+| What the mock does | The discount sits inside the total but is reported as zero in the breakdown, so the parts add up to 980 while the total is 920. |
+| What a correct service does | Reports the discount it applied, so the parts add up to the total and match the reference channel. |
+
+The scenario test walks these steps in order:
+
+1. `GET /channels/GDS-X/price` for the same offer, which is the reference amount from another distribution channel.
+2. `GET /offers/<offer_id>/fare-rules` for the fare card the customer sees.
+3. Add the parts up, discount subtracted, and compare with the total.
+4. Compare the total with the reference amount.
+5. `GET /offers/<offer_id>/rules` for an eligible booking class and an ineligible one, to show the discount is traceable to its conditions.
+6. `POST /hold` and `POST /book` the same offer, and check the total holds across the stages.
+
 ## Skills Demonstrated
 
 Price reconciliation, business-rule testing, boundary analysis, UI and integration comparison, end-to-end validation, and defect risk assessment.

@@ -33,6 +33,8 @@ def _new_state():
         "ticket_attempts": {},
         "confirmations": {},
         "sessions": {},
+        "holds": {},
+        "providers": {"CA": True, "CB": True},
         "clock": {"now": CLOCK_START},
         "booking_seq": itertools.count(1001),
         "ticket_seq": itertools.count(5001),
@@ -164,6 +166,13 @@ def create_app():
                 "GET /statements/<agency_id>",
                 "POST /login",
                 "POST /test/clock",
+                "GET /holds/<booking_reference>",
+                "POST /reconcile",
+                "GET /supplier/availability",
+                "GET /supplier/check",
+                "POST /config/providers",
+                "GET /channels/<channel_id>/price",
+                "GET /offers/<offer_id>/rules",
             ],
             "seededDefects": sorted(defects.SEEDED_DEFECTS),
         })
@@ -196,6 +205,9 @@ def create_app():
             and (date is None or offer["departureDate"] == date)
         ]
 
+        disabled = {code for code, on in state["providers"].items() if not on}
+        matches = [offer for offer in matches if offer["carrier"] not in disabled]
+
         carriers = {offer["carrier"] for offer in matches}
         if defects.enabled("DEF-001") and len(carriers) > 1:
             keep = sorted(carriers)[0]
@@ -223,7 +235,12 @@ def create_app():
             "markup": fare["markup"],
             "discount": reported_discount,
         }
-        components_total = round(sum(components.values()), 2)
+        # The discount is subtracted from the other components, which is how the
+        # total is built in data.py. Adding it would make the card unreconcilable
+        # even with the defect fixed.
+        components_total = round(
+            components["baseFare"] + components["taxes"] + components["markup"] - components["discount"], 2
+        )
 
         return jsonify({
             "offerId": offer_id,
@@ -310,19 +327,145 @@ def create_app():
     def hold():
         body = request.get_json(silent=True) or {}
         offer = OFFERS.get(body.get("offerId"))
+        idempotency_key = body.get("idempotencyKey")
         if offer is None:
             return jsonify({"error": "invalid_offer", "message": "offerId is required and must exist"}), 400
 
+        if idempotency_key:
+            existing = state["idempotency"].get(("hold", idempotency_key))
+            if existing:
+                return jsonify(state["holds"][existing]), 200
+
         reference = f"HLD-{next(state['booking_seq'])}"
         status = "Hold Offline" if defects.enabled("DEF-005") else "Held"
-        booking = {
+        record = {
             "bookingReference": reference,
             "offerId": offer["offerId"],
             "carrier": offer["carrier"],
             "status": status,
+            "total": offer["fare"]["total"],
         }
-        state["bookings"][reference] = booking
-        return jsonify(booking), 201
+        state["holds"][reference] = record
+        state["bookings"][reference] = record
+        if idempotency_key:
+            state["idempotency"][("hold", idempotency_key)] = reference
+
+        if body.get("timeoutAfterSuccess"):
+            record["status"] = "Uncertain"
+            return jsonify({
+                "error": "upstream_timeout",
+                "message": "The supplier accepted the hold but the response timed out. Retry with the same idempotency key.",
+            }), 504
+        return jsonify(record), 201
+
+    @app.get("/holds/<reference>")
+    def hold_status(reference):
+        record = state["holds"].get(reference)
+        if record is None:
+            return jsonify({"error": "unknown_hold", "bookingReference": reference}), 404
+        return jsonify(record)
+
+    @app.post("/reconcile")
+    def reconcile():
+        """Resolve a record whose supplier answer never arrived."""
+        body = request.get_json(silent=True) or {}
+        reference = body.get("bookingReference")
+        record = state["bookings"].get(reference)
+        if record is None:
+            return jsonify({"error": "unknown_booking", "bookingReference": reference}), 404
+        if record.get("status") != "Uncertain":
+            return jsonify(record), 200
+
+        is_hold = reference.startswith("HLD-")
+        if is_hold:
+            record["status"] = "Hold Offline" if defects.enabled("DEF-005") else "Held"
+        else:
+            record["status"] = "Booked (Confirmed) Offline" if defects.enabled("DEF-005") else "Confirmed"
+        record["reconciled"] = True
+        return jsonify(record), 200
+
+    @app.get("/supplier/availability")
+    def supplier_availability():
+        """What the provider's own channel shows, independent of the platform."""
+        provider = (request.args.get("provider") or "").upper()
+        origin = (request.args.get("origin") or "").upper()
+        destination = (request.args.get("destination") or "").upper()
+        date = request.args.get("date")
+        if provider not in CARRIERS:
+            return jsonify({"error": "unknown_provider", "provider": provider}), 404
+        offers = [
+            {"offerId": offer["offerId"], "carrier": offer["carrier"], "total": offer["fare"]["total"]}
+            for offer in OFFERS.values()
+            if offer["carrier"] == provider
+            and offer["origin"] == origin
+            and offer["destination"] == destination
+            and (date is None or offer["departureDate"] == date)
+        ]
+        return jsonify({"provider": provider, "origin": origin, "destination": destination, "date": date, "offers": offers})
+
+    @app.get("/supplier/check")
+    def supplier_check():
+        """The internal supplier check: does the provider answer with usable offers?"""
+        provider = (request.args.get("provider") or "").upper()
+        origin = (request.args.get("origin") or "").upper()
+        destination = (request.args.get("destination") or "").upper()
+        date = request.args.get("date")
+        if provider not in CARRIERS:
+            return jsonify({"error": "unknown_provider", "provider": provider}), 404
+        if not state["providers"].get(provider, True):
+            return jsonify({"provider": provider, "status": "disabled", "offers": 0}), 200
+        if defects.enabled("DEF-001"):
+            return jsonify({
+                "provider": provider,
+                "status": "error",
+                "message": "The supplier channel returned an error instead of a usable offer response",
+            }), 200
+        count = sum(
+            1 for offer in OFFERS.values()
+            if offer["carrier"] == provider
+            and offer["origin"] == origin
+            and offer["destination"] == destination
+            and (date is None or offer["departureDate"] == date)
+        )
+        return jsonify({"provider": provider, "status": "ok", "offers": count}), 200
+
+    @app.post("/config/providers")
+    def configure_provider():
+        """Test hook: switch a provider on or off, the way an integration is disabled."""
+        body = request.get_json(silent=True) or {}
+        provider = (body.get("provider") or "").upper()
+        if provider not in CARRIERS:
+            return jsonify({"error": "unknown_provider", "provider": provider}), 404
+        state["providers"][provider] = bool(body.get("enabled", True))
+        return jsonify({"providers": state["providers"]}), 200
+
+    @app.get("/channels/<channel_id>/price")
+    def channel_price(channel_id):
+        """A reference amount for the same offer from another distribution channel."""
+        offer = OFFERS.get(request.args.get("offerId"))
+        if offer is None:
+            return jsonify({"error": "unknown_offer"}), 404
+        return jsonify({
+            "channel": channel_id,
+            "offerId": offer["offerId"],
+            "currency": offer["fare"]["currency"],
+            "total": offer["fare"]["total"],
+        })
+
+    @app.get("/offers/<offer_id>/rules")
+    def rules(offer_id):
+        """Whether the offer's discount rule applies to a given booking class."""
+        offer = OFFERS.get(offer_id)
+        if offer is None:
+            return jsonify({"error": "unknown_offer", "offerId": offer_id}), 404
+        booking_class = request.args.get("bookingClass") or offer["bookingClass"]
+        eligible = booking_class == offer["bookingClass"]
+        return jsonify({
+            "offerId": offer_id,
+            "bookingClass": booking_class,
+            "eligible": eligible,
+            "discount": offer["fare"]["discount"] if eligible else 0.0,
+        })
 
     @app.post("/book")
     def book():

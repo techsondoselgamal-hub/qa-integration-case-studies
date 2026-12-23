@@ -48,6 +48,26 @@ The internal supplier-checking option displayed an error instead of a successful
 
 After the fix, the affected provider appeared again in the platform results. Other provider results continued to appear without adverse impact, and the case was closed.
 
+## Portfolio Reproduction
+
+The mock supplier walks the comparison in order: what the provider's own channel shows, what the internal supplier check answers, what the platform search returns, and what happens when a provider is switched off on purpose.
+
+| Item | Detail |
+|---|---|
+| Endpoints | `GET /supplier/availability`, `GET /supplier/check`, `GET /search`, `POST /config/providers` |
+| Seeded defect | `DEF-001` |
+| Tests | `tests/test_search_scenario.py::test_a_provider_with_availability_reaches_search` and `::test_a_disabled_provider_is_excluded_and_traceable`, plus the single-call checks in `tests/test_search.py` |
+| What the mock does | The provider's offers never reach the multi-carrier search, and the supplier check answers with an error instead of offers. |
+| What a correct service does | Returns every carrier with availability, and the check answers with the offers it found. |
+
+The scenario test walks these steps in order:
+
+1. `GET /supplier/availability` for the affected provider on the market and date, which shows it has availability.
+2. `GET /supplier/check` for the same provider, which must answer with usable offers rather than an error.
+3. `GET /search` for the same market and date, which must carry that provider's offers.
+4. `POST /config/providers` switches the provider off, and the test checks the exclusion is visible in search and reported as disabled rather than as an error.
+5. The provider is switched back on.
+
 ## Skills Demonstrated
 
 Integration testing, supplier-to-platform comparison, diagnostic analysis, result-completeness testing, negative controls, retesting, and focused regression.

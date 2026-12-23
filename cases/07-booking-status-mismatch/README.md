@@ -49,19 +49,23 @@ The second state is especially risky because `Confirmed` and `Offline` communica
 
 ## Portfolio Reproduction
 
-Both ambiguous states are reproduced in the mock supplier, so the difference between them can be seen without touching a production record.
+The mock supplier walks the flow rather than showing two status strings: a hold, its state, a retry of the same hold, a hold whose answer never arrived, and the reconciliation that resolves it.
 
 | Item | Detail |
 |---|---|
-| Endpoints | `POST /hold` and `POST /book` |
+| Endpoints | `POST /hold`, `GET /holds/<booking_reference>`, `POST /reconcile` |
 | Seeded defect | `DEF-005` |
-| Tests | `tests/test_booking_status.py::test_hold_returns_one_unambiguous_state` and `::test_booking_returns_one_unambiguous_state` |
-| What the mock does | A hold returns `Hold Offline` and an immediate booking returns `Booked (Confirmed) Offline`. |
-| What a correct service does | Maps each supplier outcome to one state: Held, Confirmed or Failed, with no combined indicator. |
+| Tests | `tests/test_booking_status_scenario.py::test_a_hold_has_one_state_and_a_retry_keeps_it` and `::test_an_uncertain_hold_reconciles_to_one_state`, plus the single-call checks in `tests/test_booking_status.py` |
+| What the mock does | A hold returns `Hold Offline`, a booking returns `Booked (Confirmed) Offline`, and an uncertain hold reconciles to `Hold Offline`. |
+| What a correct service does | Maps each outcome to one state: Held, Confirmed, Failed or Uncertain. |
 
-### What would close this case
+The scenario test walks these steps in order:
 
-A documented state model covering failed, held, confirmed, uncertain and recovered outcomes, and confirmation that no visible state combines a final and a non-final indicator.
+1. `POST /hold` the offer and read its state, which must be one of the four.
+2. Retry the same hold with the same idempotency key, which must return the same hold rather than a second one.
+3. `GET /holds/<booking_reference>` to read the stored state.
+4. A hold whose response times out after the supplier accepted it must be stored as `Uncertain`, not assumed.
+5. `POST /reconcile` resolves it against the supplier record to one state, with the same single hold left behind.
 
 ## Current Outcome
 

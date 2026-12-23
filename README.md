@@ -52,7 +52,7 @@ pytest -q
 You should see:
 
 ```
-36 passed, 13 xfailed
+37 passed, 17 xfailed
 ```
 
 ## Run the mock supplier
@@ -86,7 +86,7 @@ pytest -q -m smoke
 ```
 
 ```
-7 passed, 42 deselected
+7 passed, 46 deselected
 ```
 
 Smoke walks the critical path once, in order: health, search, fare rules, hold, book, ticket with a retry. The last step checks that the booking and the wallet agree. If that run fails, there is no point testing deeper.
@@ -96,7 +96,7 @@ pytest -q -m regression
 ```
 
 ```
-9 passed, 39 deselected, 1 xfailed
+9 passed, 43 deselected, 1 xfailed
 ```
 
 Regression pins the behaviour around each seeded defect, so a fix cannot quietly break its neighbours. An ordinary booking still debits exactly the fare. Two different bookings are still two debits. The fare total stays right while the discount line is missing, and ticket issuance still completes after the gateway defect. One test is expected to fail: the duplicate debit itself, which is still seeded.
@@ -106,7 +106,7 @@ pytest -q
 ```
 
 ```
-36 passed, 13 xfailed
+37 passed, 17 xfailed
 ```
 
 ## Endpoints
@@ -127,6 +127,13 @@ pytest -q
 | `GET /statements/<agency_id>` | The agency statement: one line per wallet debit, with a duplicate flag |
 | `POST /login` | Starts a partner session; requests that carry its token are the ones the gateway faults hit |
 | `POST /test/clock` | Test hook: moves the mock's simulated clock, so three days of recurrence can be walked |
+| `GET /holds/<booking_reference>` | A hold's stored state |
+| `POST /reconcile` | Resolves a hold or booking whose supplier answer never arrived |
+| `GET /supplier/availability` | What the provider's own channel shows, independent of the platform |
+| `GET /supplier/check` | The internal supplier check: ok, error, or disabled |
+| `POST /config/providers` | Test hook: switches a provider on or off |
+| `GET /channels/<channel_id>/price` | A reference amount for the same offer from another channel |
+| `GET /offers/<offer_id>/rules` | Whether the offer's discount rule applies to a booking class |
 
 ## Seeded defects
 
@@ -134,16 +141,16 @@ The mock has six defects built in on purpose. Each one comes from a case, and ea
 
 | ID | Case | Endpoint | What the mock does | What a correct service does | Test |
 |---|---|---|---|---|---|
-| DEF-001 | 02 Missing supplier results | `GET /search` | Offers from a second carrier silently disappear from a search across carriers | Returns every carrier with availability | `tests/test_search.py` |
-| DEF-002 | 03 Fare discount mismatch | `GET /offers/<id>/fare-rules` | The discount sits inside the total but is reported as zero in the breakdown | Reports the discount it applied, so the parts add up to the total | `tests/test_fare_rules.py` |
+| DEF-001 | 02 Missing supplier results | `GET /search`, `GET /supplier/check` | Offers from a second carrier silently disappear from a search across carriers, and the supplier check answers with an error instead of offers | Returns every carrier with availability, and the check answers with the offers it found | `tests/test_search_scenario.py`, `tests/test_search.py` |
+| DEF-002 | 03 Fare discount mismatch | `GET /offers/<id>/fare-rules` | The discount sits inside the total but is reported as zero in the breakdown | Reports the discount it applied, so the parts add up to the total | `tests/test_fare_scenario.py`, `tests/test_fare_rules.py` |
 | DEF-003 | 08 Baggage allowance mismatch | `GET /search` and `GET /offers/<id>/baggage` | Search advertises two checked bags of 23 kg each. The supplier allowance for the same offer is 20 kg | The allowance at search matches the supplier | `tests/test_baggage.py` |
 | DEF-004 | 01 Recurring gateway failures | `POST /login`, `GET /search`, `POST /book`, `POST /ticket` | Inside a three day window, partner sessions hit generic `502`s on login, search and booking, and the first two ticket attempts return `502` | Completes every journey, or returns a specific error that can be traced on the first attempt | `tests/test_gateway_scenario.py`, `tests/test_issuance.py` |
-| DEF-005 | 07 Booking status mismatch | `POST /hold`, `POST /book` | A hold returns `Hold Offline`. A booking returns `Booked (Confirmed) Offline` | Maps each outcome to one state: Held, Confirmed or Failed | `tests/test_booking_status.py` |
+| DEF-005 | 07 Booking status mismatch | `POST /hold`, `POST /book`, `POST /reconcile` | A hold returns `Hold Offline`, a booking returns `Booked (Confirmed) Offline`, and an uncertain hold reconciles to `Hold Offline` | Maps each outcome to one state: Held, Confirmed, Failed or Uncertain | `tests/test_booking_status_scenario.py`, `tests/test_booking_status.py` |
 | DEF-006 | 05 Duplicate wallet deduction | `POST /book` | The same request repeated with the same idempotency key debits the wallet twice | Returns the first booking and creates no second debit | `tests/test_wallet_idempotency.py` |
 
 ## How to read a test run
 
-`36 passed, 13 xfailed` is a clean run.
+`37 passed, 17 xfailed` is a clean run.
 
 An `xfail` is a test aimed at a seeded defect. It runs, it fails, and pytest records the failure as expected. The suite stays green while the defect and the test that catches it sit in plain sight.
 
@@ -156,12 +163,12 @@ Want to see it happen? Set `"enabled": False` for `DEF-006` in `mock_supplier/de
 | Case | Status | Reproduction in this repository |
 |---|---|---|
 | 01 Recurring gateway failures | In Progress | `DEF-004`, `POST /login`, `GET /search`, `POST /book` and `POST /ticket`, [tests/test_gateway_scenario.py](tests/test_gateway_scenario.py) for three days of partner journeys, plus [tests/test_issuance.py](tests/test_issuance.py) for the ticket 502 |
-| 02 Missing supplier results | Closed | `DEF-001`, `GET /search`, [tests/test_search.py](tests/test_search.py) |
-| 03 Fare discount mismatch | Closed | `DEF-002`, `GET /offers/<id>/fare-rules`, [tests/test_fare_rules.py](tests/test_fare_rules.py) |
+| 02 Missing supplier results | Closed | `DEF-001`, `GET /supplier/availability`, `GET /supplier/check`, `GET /search` and `POST /config/providers`, [tests/test_search_scenario.py](tests/test_search_scenario.py) for the comparison, plus [tests/test_search.py](tests/test_search.py) |
+| 03 Fare discount mismatch | Closed | `DEF-002`, `GET /channels/<id>/price`, `GET /offers/<id>/fare-rules`, `GET /offers/<id>/rules`, `POST /hold` and `POST /book`, [tests/test_fare_scenario.py](tests/test_fare_scenario.py) for the reconciliation, plus [tests/test_fare_rules.py](tests/test_fare_rules.py) |
 | 04 Mixed-carrier rule consistency | Closed | Not reproduced in the mock. The offer served by `GET /offers/<id>/pricing.xml` carries the data shape, but nothing reproduces the rule switch |
 | 05 Duplicate wallet deduction | Closed | `DEF-006`, `POST /book` and `POST /confirmations`, [tests/test_wallet_idempotency.py](tests/test_wallet_idempotency.py) and [tests/test_wallet_scenario.py](tests/test_wallet_scenario.py) for the whole flow, plus [tests/test_regression.py](tests/test_regression.py) for the debit arithmetic and the replay contract |
 | 06 Manual reservation import | Closed | Not reproduced in the mock |
-| 07 Booking status mismatch | In Progress | `DEF-005`, `POST /hold` and `POST /book`, [tests/test_booking_status.py](tests/test_booking_status.py), plus [tests/test_regression.py](tests/test_regression.py) for reference and state separation |
+| 07 Booking status mismatch | In Progress | `DEF-005`, `POST /hold`, `GET /holds/<id>` and `POST /reconcile`, [tests/test_booking_status_scenario.py](tests/test_booking_status_scenario.py) for the state model and the uncertain hold, plus [tests/test_booking_status.py](tests/test_booking_status.py) |
 | 08 Baggage allowance mismatch | Closed | `DEF-003`, `GET /search`, `POST /book` and `GET /offers/<id>/baggage`, [tests/test_baggage_scenario.py](tests/test_baggage_scenario.py) for search through booking, plus [tests/test_baggage.py](tests/test_baggage.py) |
 | 09 OTP delivery interruption | Closed | Not reproduced in the mock |
 

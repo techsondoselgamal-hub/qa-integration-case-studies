@@ -10,7 +10,9 @@ def test_breakdown_components_reconcile_with_the_total(client):
 
     body = response.get_json()
     components = body["components"]
-    assert round(sum(components.values()), 2) == body["total"]
+    # The discount is subtracted, not added: base + taxes + markup - discount.
+    parts = components["baseFare"] + components["taxes"] + components["markup"] - components["discount"]
+    assert round(parts, 2) == body["total"]
 
 
 @pytest.mark.defect
